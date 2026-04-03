@@ -1,0 +1,3 @@
+/home/sybil/Documents/SnapDaemon/build/CMakeFiles/snapdaemon.dir
+/home/sybil/Documents/SnapDaemon/build/CMakeFiles/edit_cache.dir
+/home/sybil/Documents/SnapDaemon/build/CMakeFiles/rebuild_cache.dir

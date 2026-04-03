@@ -1,0 +1,1 @@
+/usr/bin/c++  -O3 -Wall -Wextra -Wl,--dependency-file=CMakeFiles/snapdaemon.dir/link.d CMakeFiles/snapdaemon.dir/src/main.cpp.o CMakeFiles/snapdaemon.dir/src/daemon.cpp.o CMakeFiles/snapdaemon.dir/src/keyboard.cpp.o -o snapdaemon
