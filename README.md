@@ -1,91 +1,109 @@
-# SnapKey
+# SnapDaemon
 
-**SnapKey** is a lightweight, low-latency Linux daemon that provides hardware-agnostic "Snap Tap" (SOCD - Simultaneous Opposing Cardinal Directions) functionality. 
+**SnapDaemon** is a lightweight, low-latency Linux daemon that brings hardware-agnostic "Snap Tap" (SOCD — Simultaneous Opposing Cardinal Directions) resolution to any keyboard.
 
-By intercepting your physical keyboard inputs and routing them through a virtual `uinput` device, SnapKey ensures that rapid alternating keypresses (like counter-strafing in FPS games) are executed flawlessly. It prioritizes the most recently pressed key in a designated group and seamlessly resumes the previously held key upon release.
+It works by intercepting your physical keyboard input and re-emitting it through a virtual `uinput` device. When two opposing keys in the same group are held at once, SnapDaemon always favors whichever one was pressed most recently, then seamlessly falls back to the other key the moment it's released — so rapid alternating presses (like counter-strafing in FPS games) always register cleanly.
+
+## Contents
+
+- [Features](#features)
+- [Prerequisites](#prerequisites)
+- [Building](#building)
+- [Configuration](#configuration)
+- [Usage](#usage)
+- [Daemon Controls (Signals)](#daemon-controls-signals)
+- [Troubleshooting](#troubleshooting)
 
 ## Features
-* **True Snap Tap / SOCD Resolution:** Never get caught dead-zoning. Prioritizes the last pressed key and resumes the previous key when released.
-* **Hardware Agnostic:** Works with any standard keyboard recognized by Linux.
-* **Low Latency:** Written in standard C++ and interfaces directly with the Linux input subsystem (`/dev/input/eventX`).
-* **Hot-Reloadable Config:** Tweak your key groups on the fly without restarting the daemon.
-* **Toggleable Lock State:** Pause and resume input interception instantly via signals.
-* **Single-Instance Protection:** Prevents accidental duplicate instances that could cause input looping.
+
+- **True Snap Tap / SOCD resolution** — always prioritizes the most recently pressed key, and instantly resumes the previous key on release. No more dead-zoning.
+- **Hardware agnostic** — works with any keyboard Linux recognizes.
+- **Low latency** — written in plain C++ and talks directly to the Linux input subsystem (`/dev/input/eventX`).
+- **Hot-reloadable config** — change your key groups on the fly, no daemon restart needed.
+- **Toggleable lock state** — pause and resume interception instantly via signals.
+- **Single-instance protection** — guards against accidental duplicate instances, which could otherwise cause input loops.
 
 ## Prerequisites
-To build and run SnapKey, you will need:
-* A Linux environment.
-* Root privileges (required to read raw input devices and create virtual `uinput` devices).
-* A C++ compiler (e.g., `g++` or `clang++`).
+
+To build and run SnapDaemon, you'll need:
+
+- A Linux environment.
+- Root privileges (needed to read raw input devices and create virtual `uinput` devices).
+- A C++ compiler that supports C++17 or later (`g++` or `clang++` both work fine).
 
 ## Building
 
-Clone the repository and compile the source files using your preferred C++ compiler. Standard C++17 or higher is recommended.
+Clone the repository, then compile the source with your preferred toolchain.
 
-Using CMake 
+### Using CMake
+
 ```bash
-cd build && make
+mkdir -p build && cd build
+cmake ..
+make
 ```
 
-Using g++
-```bash
-# Compile the project
-g++ main.cpp keyboard.cpp daemon.cpp -o snapkey -O3
-```
+### Using g++
 
+```bash
+# Compile the project directly
+g++ src/main.cpp src/keyboard.cpp src/daemon.cpp -o snapkey -O3
+```
 
 ## Configuration
-SnapKey uses a `config.cfg` file to determine which keys should be grouped together for SOCD resolution. Keys within the same `[Group]` will mutually exclude each other based on the Snap Tap logic.
 
-Create a file named `config.cfg` in the same directory as the executable. You must use standard Linux keycodes (e.g., 30 for 'A', 32 for 'D').
+SnapDaemon reads a `config.cfg` file to figure out which keys should be grouped together for SOCD resolution. Any keys placed in the same `[Group]` will mutually exclude one another according to the Snap Tap logic described above.
 
-**Example `config.cfg`:**
+Create a `config.cfg` file next to the executable, using standard Linux keycodes:
+
 ```ini
-# Left / Right Strafe Group
+# Left / right strafe group
 [Group]
-key=30  # KEY_A
-key=32  # KEY_D
+key1=30  # KEY_A
+key2=32  # KEY_D
 
-# Forward / Backward Group (Optional)
+# Forward / backward group (optional)
 [Group]
-key=17  # KEY_W
-key=31  # KEY_S
+key1=17  # KEY_W
+key2=31  # KEY_S
 ```
-*(Note: You can find standard Linux keycodes using utilities like `evtest` or by checking `/usr/include/linux/input-event-codes.h`)*
+
+> **Tip:** Not sure of a key's code? Run `evtest` to find it interactively, or look it up directly in `/usr/include/linux/input-event-codes.h`.
 
 ## Usage
 
-### 1. Find your Keyboard Device
-Find the `/dev/input/eventX` file that corresponds to your keyboard. You can easily find this by running `evtest`:
+### 1. Find your keyboard device
+
+Locate the `/dev/input/eventX` file for your keyboard using `evtest`:
+
 ```bash
 sudo evtest
 ```
-Note the event number for your primary keyboard (e.g., `/dev/input/event4`).
 
-### 2. Run SnapKey
-Start the daemon as root, passing the target event device as an argument:
+Note the event number listed for your primary keyboard (for example, `/dev/input/event4`).
+
+### 2. Run SnapDaemon
+
+Start the daemon as root, passing in the target device:
+
 ```bash
 sudo ./snapkey /dev/input/event4
 ```
 
-*Note: Once started, SnapKey will "grab" your physical keyboard. All standard inputs will be passed through to the virtual keyboard, while grouped keys will be intercepted and processed.*
+> Once running, SnapDaemon grabs your physical keyboard. Ungrouped keys pass straight through to the virtual device as usual, while grouped keys are intercepted and resolved through the Snap Tap logic.
 
 ## Daemon Controls (Signals)
 
-SnapKey is designed to run in the background and can be controlled on the fly using standard Linux signals.
+SnapDaemon runs in the background and responds to a few standard Linux signals:
 
-* **Graceful Exit:** `sudo kill -SIGINT <pid>` or `Ctrl+C`
-  Safely ungrabs your physical keyboard, destroys the virtual device, and exits.
-* **Reload Configuration:**
-  `sudo kill -SIGHUP <pid>`
-  Reloads `config.cfg` instantly. Perfect for changing binds without interrupting your session.
-* **Toggle Lock State (Pause/Resume):**
-  `sudo kill -SIGUSR1 <pid>`
-  Temporarily disables Snap Tap logic. Standard keypresses will behave normally until toggled back on.
+| Signal | Command | Effect |
+|---|---|---|
+| Graceful exit | `sudo kill -SIGINT <pid>` or `Ctrl+C` | Releases the physical keyboard, tears down the virtual device, and exits cleanly. |
+| Reload configuration | `sudo kill -SIGHUP <pid>` | Reloads `config.cfg` on the spot — change your binds without interrupting your session. |
+| Toggle lock state | `sudo kill -SIGUSR1 <pid>` | Temporarily disables Snap Tap logic, so keys behave normally until you toggle it back on. |
 
 ## Troubleshooting
-* **"Unable to open /dev/uinput. Are you root?"** You must run the executable with `sudo`. 
-* **"SnapKey is already running!"**
-  SnapKey detected an existing PID file at `/var/run/snapkey.pid`. If the previous instance crashed unexpectedly, you may need to delete this file manually: `sudo rm /var/run/snapkey.pid`.
-* **Keyboard is completely unresponsive:**
-  SnapKey successfully grabbed your keyboard but failed to create the virtual output. Kill the process from another TTY or SSH session (`sudo killall snapkey`), which will release the device grab.
+
+- **"Unable to open /dev/uinput. Are you root?"** — Run the executable with `sudo`.
+- **"SnapDaemon is already running!"** — SnapDaemon found an existing PID file at `/var/run/snapkey.pid`. If the previous instance crashed instead of exiting cleanly, remove it manually: `sudo rm /var/run/snapkey.pid`.
+- **Keyboard is completely unresponsive** — SnapDaemon grabbed your keyboard but failed to create the virtual device. From another TTY or SSH session, run `sudo killall snapkey` to kill the process and release the grab.
