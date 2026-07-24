@@ -1,19 +1,28 @@
 # SnapDaemon
 
+    [![CI](https://github.com/arenvista/snapdaemon/actions/workflows/ci.yml/badge.svg)](https://github.com/arenvista/snapdaemon/actions/workflows/ci.yml)
+    [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **SnapDaemon** is a lightweight, low-latency Linux daemon that brings hardware-agnostic "Snap Tap" (SOCD — Simultaneous Opposing Cardinal Directions) resolution to any keyboard.
 
 It works by intercepting your physical keyboard input and re-emitting it through a virtual `uinput` device. When two opposing keys in the same group are held at once, SnapDaemon always favors whichever one was pressed most recently, then seamlessly falls back to the other key the moment it's released — so rapid alternating presses (like counter-strafing in FPS games) always register cleanly.
 
+```
+You:            hold A ............ press D (A still held) ... release D ......
+Game sees:      A down ............ A up, D down ............. D up, A down ...
+```
+
 ## Contents
 
-- [Features](#features)
-- [Prerequisites](#prerequisites)
-- [Building](#building)
-- [Configuration](#configuration)
-- [Usage](#usage)
-- [Running as a service](#running-as-a-service)
-- [Daemon Controls (Signals)](#daemon-controls-signals)
-- [Troubleshooting](#troubleshooting)
+    - [Features](#features)
+    - [Prerequisites](#prerequisites)
+    - [Building](#building)
+    - [Configuration](#configuration)
+    - [Usage](#usage)
+    - [Running as a service](#running-as-a-service)
+    - [Daemon Controls (Signals)](#daemon-controls-signals)
+    - [Troubleshooting](#troubleshooting)
+    - [License](#license)
 
 ## Features
 
@@ -23,7 +32,7 @@ It works by intercepting your physical keyboard input and re-emitting it through
 - **Human-readable config** — bind keys by name (`A`, `D`, `SPACE`, `LCTRL`, `LEFT`, …) or by raw evdev code.
 - **Hot-reloadable config** — change your key groups on the fly with `SIGHUP`; a broken edit is rejected and the running config is kept.
 - **Toggleable pass-through** — pause and resume interception instantly via `SIGUSR1`.
-- **Single-instance protection** — an flock'd PID file guards against duplicate instances that could otherwise cause input loops.
+- **Single-instance protection** — a flock'd PID file guards against duplicate instances that could otherwise cause input loops.
 
 ## Prerequisites
 
@@ -35,6 +44,8 @@ It works by intercepting your physical keyboard input and re-emitting it through
 ## Building
 
 ```bash
+git clone https://github.com/arenvista/snapdaemon.git
+cd snapdaemon
 cmake -S . -B build
 cmake --build build
 ```
@@ -53,17 +64,19 @@ Keys may be given by **name** or by **raw Linux evdev code**:
 
 ```ini
 # Left / right strafe group
-[Group]
+	[Group]
 key1=A
 key2=D
 
 # Forward / backward group
-[Group]
+	[Group]
 key1=W
 key2=S
 ```
 
-Supported names include letters (`A`–`Z`), digits (`0`–`9`), arrows (`LEFT`/`RIGHT`/`UP`/`DOWN`), modifiers (`LCTRL`/`RCTRL`/`LSHIFT`/`RSHIFT`/`LALT`/`RALT`), and `SPACE`, `ENTER`, `TAB`, `ESC`, `BACKSPACE`. An optional `KEY_` prefix is accepted (`KEY_A` == `A`). Any key not covered by name can still be given as a raw code (see `/usr/include/linux/input-event-codes.h`, or run `evtest`).
+Supported names include letters (`A`–`Z`), arrows (`LEFT`/`RIGHT`/`UP`/`DOWN`), modifiers (`LCTRL`/`RCTRL`/`LSHIFT`/`RSHIFT`/`LALT`/`RALT`), and `SPACE`, `ENTER`, `TAB`, `ESC`, `BACKSPACE`. An optional `KEY_` prefix is accepted (`KEY_A` == `A`). Any key not covered by name can be given as a raw code instead (see `/usr/include/linux/input-event-codes.h`, or run `evtest`).
+
+> **Note:** a purely numeric value is always interpreted as a raw evdev code, not a key name — so for the top-row digit keys use their evdev codes (`1` key = code `2`, … `9` = code `10`, `0` = code `11`).
 
 **Config search order** (first match wins) when `--config` is not given:
 
@@ -124,11 +137,11 @@ Logs go to the journal: `journalctl -u snapdaemon -f`.
 
 ## Daemon Controls (Signals)
 
-| Effect | Command |
-|---|---|
-| Graceful exit | `Ctrl+C`, or `kill -INT <pid>` / `kill -TERM <pid>` |
-| Reload configuration | `pkill -HUP snapdaemon` |
-| Toggle pass-through | `pkill -USR1 snapdaemon` |
+| Effect               | Command                                             |
+| -------------------- | --------------------------------------------------- |
+| Graceful exit        | `Ctrl+C`, or `kill -INT <pid>` / `kill -TERM <pid>` |
+| Reload configuration | `pkill -HUP snapdaemon`                             |
+| Toggle pass-through  | `pkill -USR1 snapdaemon`                            |
 
 The running PID is recorded in `/var/run/snapdaemon.pid`.
 
@@ -137,3 +150,7 @@ The running PID is recorded in `/var/run/snapdaemon.pid`.
 - **"Unable to open /dev/uinput …"** — run with `sudo`, or set up the udev rule + `input` group as above.
 - **"SnapDaemon is already running!"** — another instance holds the lock on `/var/run/snapdaemon.pid`. The lock is released automatically when the process exits; a stale file left by a crash is harmless (the lock, not the file, is what's checked).
 - **Keyboard is completely unresponsive** — SnapDaemon grabbed your keyboard but the virtual device failed. From another TTY or SSH session, run `sudo pkill snapdaemon` to release the grab.
+
+## License
+
+SnapDaemon is released under the [MIT License](LICENSE). See the [CHANGELOG](CHANGELOG.md) for release history.

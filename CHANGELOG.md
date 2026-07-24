@@ -3,9 +3,10 @@
 All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+    ## [Unreleased]
 
 ### Added
+
 - CLI options: `--device`/`-d`, `--config`/`-c`, `--list`/`-l`, `--verbose`/`-v`,
   `--version`/`-V`, `--help`/`-h` (a bare positional device argument still works).
 - Keyboard discovery: `--list` enumerates keyboards, and `--device` accepts a
@@ -23,6 +24,7 @@ based on [Keep a Changelog](https://keepachangelog.com/).
 - Leveled logging (`[Error]`/`[Warn]`/`[Info]`/`[Debug]`) to stderr/journald.
 
 ### Fixed
+
 - Signal handlers are now async-signal-safe (they only set flags; logging and
   config reloads happen in the main loop).
 - Single-instance check now records the PID, checks `open`/`flock` errors, and
@@ -36,6 +38,7 @@ based on [Keep a Changelog](https://keepachangelog.com/).
   name, and log messages).
 
 ### Changed
+
 - Refactored the SOCD logic into a testable `SnapTap` core decoupled from device
   I/O; config parsing moved out of the regex-based parser into `config.cpp`.
 - Replaced the misleading Windows virtual-key-code table in `config.cfg` with
@@ -43,4 +46,5 @@ based on [Keep a Changelog](https://keepachangelog.com/).
 - Build now produces a `snapcore` static library shared by the daemon and tests.
 
 ### Removed
+
 - Committed `build/` artifacts are no longer tracked; `.gitignore` updated.
