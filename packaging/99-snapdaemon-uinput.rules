@@ -1,0 +1,4 @@
+# Allow members of the "input" group to create virtual devices via /dev/uinput,
+# so SnapDaemon can run without root. Reload with:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

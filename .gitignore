@@ -1,1 +1,25 @@
-snapdemon
+# Build output
+/build/
+build/
+*.o
+*.obj
+*.a
+*.so
+a.out
+
+# Compiled binaries
+snapdaemon
+/snapkey
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+CTestTestfile.cmake
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

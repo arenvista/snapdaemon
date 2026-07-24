@@ -1,31 +1,31 @@
 #pragma once
-#include <fcntl.h>
-#include <linux/input.h>
-#include <linux/uinput.h>
 #include <string>
-#include <sys/file.h>
-#include <unistd.h>
 
 #include "daemon.hpp"
+#include "snaptap.hpp"
 
 class VirtualKeyboard {
-public:
-  int initKeyboard(const char* device_path);
-  void Run();
-  void SendKey(int targetKey, int value);
-  bool LoadConfig(const std::string &filename);
-  void CreateDefaultConfig(const std::string &filename);
-  void handleKeyDown(int keyCode);
-  void handleKeyUp(int keyCode);
-  void Cleanup();
-  bool SetupVirtualKeyboard();
-  
-  GroupState& getGroupInfo(int index) { return m_daemon.getGroupInfo(index); }
-  KeyState& getKeyInfo(int index) { return m_daemon.getKeyInfo(index); }
+   public:
+    VirtualKeyboard();
 
-private:
-  int m_uinput_fd = -1;
-  int m_input_fd = -1;
-  std::string m_device_path;
-  SnapTapDaemon m_daemon;
+    // Acquire the single-instance lock (at `pid_path`), load config, grab
+    // `device_path` and set up the virtual output device. Returns 0 on success,
+    // non-zero on failure.
+    int initKeyboard(const std::string& device_path, const std::string& config_path,
+                     const std::string& pid_path);
+    void Run();
+
+    void Cleanup();
+
+   private:
+    void emitKey(int code, int value);
+    bool SetupVirtualKeyboard();
+    void reloadConfig();
+
+    int m_uinput_fd = -1;
+    int m_input_fd = -1;
+    std::string m_device_path;
+    std::string m_config_path;
+    SnapTapDaemon m_daemon;
+    SnapTap m_snap;
 };

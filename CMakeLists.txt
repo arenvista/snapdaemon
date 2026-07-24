@@ -1,30 +1,49 @@
 cmake_minimum_required(VERSION 3.10)
 
-# Define project name and language
 project(SnapDaemon VERSION 1.0.0 LANGUAGES CXX)
 
-# Require C++17 standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-# Set standard compiler warnings and optimizations
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -Wall -Wextra")
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
 
-# Define the source files
-set(SOURCES
-    src/main.cpp
+add_compile_options(-Wall -Wextra)
+
+# Core logic shared by the daemon and the unit tests. Keeping the SOCD/config/
+# device logic in a library lets the tests link it without pulling in main().
+add_library(snapcore STATIC
+    src/snaptap.cpp
+    src/config.cpp
+    src/keynames.cpp
+    src/devices.cpp
     src/daemon.cpp
     src/keyboard.cpp
 )
+target_include_directories(snapcore PUBLIC src)
+target_compile_definitions(snapcore PUBLIC SNAPDAEMON_VERSION="${PROJECT_VERSION}")
 
-# Create the executable
-add_executable(snapdaemon ${SOURCES})
+add_executable(snapdaemon src/main.cpp)
+target_link_libraries(snapdaemon PRIVATE snapcore)
 
-# Specify where to look for header files
-target_include_directories(snapdaemon PRIVATE src)
+# --- Tests ----------------------------------------------------------------
+enable_testing()
+add_executable(test_snaptap tests/test_snaptap.cpp)
+target_link_libraries(test_snaptap PRIVATE snapcore)
+add_test(NAME snaptap COMMAND test_snaptap)
 
-# Copy config.cfg to the build directory so it is available at runtime
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config.cfg")
-    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/config.cfg" 
-         DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
-endif()
+# --- Install --------------------------------------------------------------
+# Configure with -DCMAKE_INSTALL_PREFIX=/usr for a system install: GNUInstallDirs
+# then resolves SYSCONFDIR to /etc, matching the paths baked into the systemd unit.
+include(GNUInstallDirs)
+
+# systemd looks for units under <prefix>/lib/systemd/system.
+set(SNAPDAEMON_SYSTEMD_DIR "${CMAKE_INSTALL_PREFIX}/lib/systemd/system"
+    CACHE PATH "Directory for the systemd service unit")
+
+install(TARGETS snapdaemon RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES config.cfg DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/snapdaemon)
+install(FILES packaging/snapdaemon.service DESTINATION ${SNAPDAEMON_SYSTEMD_DIR})
+install(FILES packaging/99-snapdaemon-uinput.rules
+        DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/udev/rules.d)

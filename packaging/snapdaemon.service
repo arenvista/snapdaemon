@@ -1,0 +1,34 @@
+[Unit]
+Description=SnapDaemon - Snap Tap / SOCD resolution for Linux
+Documentation=https://github.com/arenvista/snapdaemon
+After=multi-user.target
+
+[Service]
+Type=exec
+# Set SNAPDAEMON_DEVICE (a /dev/input/eventN path or a device-name substring) in
+# this file. Copy packaging/snapdaemon.env.example to get started.
+EnvironmentFile=/etc/snapdaemon/snapdaemon.env
+# systemd creates /run/snapdaemon owned by the service user; keep the PID/lock
+# file there so an unprivileged user can create it (a root-owned /var/run cannot).
+RuntimeDirectory=snapdaemon
+ExecStart=/usr/bin/snapdaemon --config /etc/snapdaemon/config.cfg --pidfile /run/snapdaemon/snapdaemon.pid --device ${SNAPDAEMON_DEVICE}
+Restart=on-failure
+RestartSec=2
+
+# journald captures stderr; SnapDaemon logs there with level prefixes.
+SyslogLevelPrefix=true
+
+# --- Least privilege ------------------------------------------------------
+# SnapDaemon only needs to read the evdev device and write /dev/uinput. With the
+# bundled udev rule (99-snapdaemon-uinput.rules) putting /dev/uinput in the
+# "input" group, it can run as a dedicated unprivileged user instead of root.
+# Create it once:  sudo useradd --system --no-create-home --groups input snapdaemon
+User=snapdaemon
+SupplementaryGroups=input
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,211 +1,178 @@
 #include "keyboard.hpp"
-#include <iostream>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <regex>
+
 #include <fcntl.h>
-#include <unistd.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
-#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <cstring>
-#include <signal.h>
 
-int VirtualKeyboard::initKeyboard(const char* device_path){
+#include "config.hpp"
+#include "log.hpp"
+
+VirtualKeyboard::VirtualKeyboard()
+    : m_snap(m_daemon.states(), [this](int code, int value) { emitKey(code, value); }) {}
+
+int VirtualKeyboard::initKeyboard(const std::string& device_path, const std::string& config_path,
+                                  const std::string& pid_path) {
     m_device_path = device_path;
+    m_config_path = config_path;
 
-    if (!m_daemon.CheckSingleInstance()) { // Fixed inverted logic
-        std::cerr << "[Error] SnapKey is already running!" << std::endl;
+    // CheckSingleInstance logs the specific reason (already running, or a
+    // permission/open error) so we don't add a misleading message here.
+    if (!m_daemon.CheckSingleInstance(pid_path)) {
         return 1;
     }
 
-    if (!LoadConfig("config.cfg")) {
+    if (!loadConfig(m_config_path, m_daemon.states())) {
         return 1;
     }
 
-    signal(SIGINT, SnapTapDaemon::StaticSignalHandler);
-    signal(SIGTERM, SnapTapDaemon::StaticSignalHandler);
-    signal(SIGHUP, SnapTapDaemon::StaticSignalHandler);
-    signal(SIGUSR1, SnapTapDaemon::StaticSignalHandler);
+    m_daemon.installSignalHandlers();
 
     if (!SetupVirtualKeyboard()) {
         return 1;
     }
 
-    m_input_fd = open(m_device_path.c_str(), O_RDONLY);
+    m_input_fd = ::open(m_device_path.c_str(), O_RDONLY);
     if (m_input_fd < 0) {
-        std::cerr << "[Error] Failed to open input device: " << m_device_path << std::endl;
+        logError("Failed to open input device " + m_device_path + ": " + std::strerror(errno));
         Cleanup();
         return 1;
     }
 
-    ioctl(m_input_fd, EVIOCGRAB, 1);
-    std::cout << "[Info] SnapKey started on " << m_device_path << std::endl;
+    if (::ioctl(m_input_fd, EVIOCGRAB, 1) < 0) {
+        logError("Failed to grab input device " + m_device_path + ": " + std::strerror(errno));
+        Cleanup();
+        return 1;
+    }
+
+    logInfo("SnapDaemon started on " + m_device_path);
     return 0;
+}
+
+void VirtualKeyboard::reloadConfig() {
+    // Load into a fresh state map and adopt it only if parsing succeeds, so a
+    // broken edit leaves the running configuration untouched.
+    StateMgr fresh;
+    if (loadConfig(m_config_path, fresh)) {
+        m_daemon.states() = std::move(fresh);
+        logInfo("Reloaded config from " + m_config_path);
+    } else {
+        logWarn("Config reload failed; keeping previous configuration");
+    }
 }
 
 void VirtualKeyboard::Run() {
     struct input_event ev;
-    while (m_daemon.isRunning() && read(m_input_fd, &ev, sizeof(ev)) > 0) {
-        // Safely reload config outside of signal interrupt context
-        if (m_daemon.needsReload) {
-            m_daemon.clearStates();
-            LoadConfig("config.cfg");
-            m_daemon.needsReload = false;
+    while (m_daemon.isRunning()) {
+        if (m_daemon.consumeLockToggle()) {
+            logInfo(std::string("SnapDaemon ") +
+                    (m_daemon.isLocked() ? "LOCKED (passthrough)" : "UNLOCKED"));
+        }
+        if (m_daemon.consumeReload()) {
+            reloadConfig();
         }
 
+        ssize_t n = ::read(m_input_fd, &ev, sizeof(ev));
+        if (n < 0) {
+            if (errno == EINTR) continue;  // interrupted by a signal; re-check flags
+            logError(std::string("read from input device failed: ") + std::strerror(errno));
+            break;
+        }
+        if (n == 0) {
+            logWarn("Input device closed; exiting");
+            break;
+        }
+        if (static_cast<size_t>(n) < sizeof(ev)) continue;  // ignore short reads
+
         if (ev.type == EV_KEY) {
-            KeyState& keyInfo = getKeyInfo(ev.code);
+            KeyState& keyInfo = m_daemon.states().getKeyInfo(ev.code);
             if (!m_daemon.isLocked() && keyInfo.registered) {
                 if (ev.value == 1 || ev.value == 2) {
-                    handleKeyDown(ev.code);
+                    m_snap.handleKeyDown(ev.code);
                 } else if (ev.value == 0) {
-                    handleKeyUp(ev.code);
+                    m_snap.handleKeyUp(ev.code);
                 }
             } else {
-                SendKey(ev.code, ev.value);
+                emitKey(ev.code, ev.value);
             }
         } else if (ev.type == EV_SYN) {
-            write(m_uinput_fd, &ev, sizeof(ev));
+            // Forward the source sync; it batches whatever key events we emitted
+            // for this input report, so emitKey never needs to sync on its own.
+            if (::write(m_uinput_fd, &ev, sizeof(ev)) < 0) {
+                logError(std::string("write SYN to uinput failed: ") + std::strerror(errno));
+            }
         }
     }
     Cleanup();
 }
 
-void VirtualKeyboard::SendKey(int targetKey, int value){
+void VirtualKeyboard::emitKey(int code, int value) {
     if (m_uinput_fd < 0) return;
 
     struct input_event ie;
-    memset(&ie, 0, sizeof(ie));
+    std::memset(&ie, 0, sizeof(ie));
     ie.type = EV_KEY;
-    ie.code = targetKey;
+    ie.code = static_cast<__u16>(code);
     ie.value = value;
-    write(m_uinput_fd, &ie, sizeof(ie));
-
-    memset(&ie, 0, sizeof(ie));
-    ie.type = EV_SYN;
-    ie.code = SYN_REPORT;
-    ie.value = 0;
-    write(m_uinput_fd, &ie, sizeof(ie));
-}
-
-void VirtualKeyboard::handleKeyDown(int keyCode) {
-    KeyState& currentKeyInfo = getKeyInfo(keyCode);
-    GroupState& currentGroupInfo = getGroupInfo(currentKeyInfo.group);
-    
-    if (!currentKeyInfo.keyDown) {
-        currentKeyInfo.keyDown = true;
-        SendKey(keyCode, 1);
-        
-        if (currentGroupInfo.activeKey == 0 || currentGroupInfo.activeKey == keyCode) {
-            currentGroupInfo.activeKey = keyCode;
-        } else {
-            currentGroupInfo.previousKey = currentGroupInfo.activeKey;
-            currentGroupInfo.activeKey = keyCode;
-            SendKey(currentGroupInfo.previousKey, 0); // Release previous key (SnapTap behavior)
-        }
-    }
-}
-
-void VirtualKeyboard::handleKeyUp(int keyCode) {
-    KeyState& currentKeyInfo = getKeyInfo(keyCode);
-    GroupState& currentGroupInfo = getGroupInfo(currentKeyInfo.group);
-
-    if (currentKeyInfo.keyDown) {
-        currentKeyInfo.keyDown = false;
-        
-        if (currentGroupInfo.activeKey == keyCode) {
-            SendKey(keyCode, 0); 
-            currentGroupInfo.activeKey = 0; 
-
-            // SnapTap: Resume previous key if it is still physically held
-            if (currentGroupInfo.previousKey != 0) {
-                KeyState& prevKeyInfo = getKeyInfo(currentGroupInfo.previousKey);
-                if (prevKeyInfo.keyDown) {
-                    currentGroupInfo.activeKey = currentGroupInfo.previousKey;
-                    SendKey(currentGroupInfo.activeKey, 1);
-                }
-                currentGroupInfo.previousKey = 0;
-            }
-        } else if (currentGroupInfo.previousKey == keyCode) {
-            currentGroupInfo.previousKey = 0;
-        }
+    if (::write(m_uinput_fd, &ie, sizeof(ie)) < 0) {
+        logError(std::string("write key to uinput failed: ") + std::strerror(errno));
     }
 }
 
 bool VirtualKeyboard::SetupVirtualKeyboard() {
-    using std::cerr; using std::endl;
-    m_uinput_fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    m_uinput_fd = ::open("/dev/uinput", O_WRONLY | O_NONBLOCK);
     if (m_uinput_fd < 0) {
-        cerr << "[Error] Unable to open /dev/uinput. Are you root?" << endl;
+        logError(std::string("Unable to open /dev/uinput (are you root or in the input group?): ") +
+                 std::strerror(errno));
         return false;
     }
 
-    ioctl(m_uinput_fd, UI_SET_EVBIT, EV_KEY);
-    ioctl(m_uinput_fd, UI_SET_EVBIT, EV_SYN);
+    if (::ioctl(m_uinput_fd, UI_SET_EVBIT, EV_KEY) < 0 ||
+        ::ioctl(m_uinput_fd, UI_SET_EVBIT, EV_SYN) < 0) {
+        logError(std::string("uinput UI_SET_EVBIT failed: ") + std::strerror(errno));
+        return false;
+    }
 
-    for (int i = 0; i < 256; i++) {
-        ioctl(m_uinput_fd, UI_SET_KEYBIT, i);
-    }        
+    for (int i = 0; i < KEY_MAX; i++) {
+        if (::ioctl(m_uinput_fd, UI_SET_KEYBIT, i) < 0) {
+            logError(std::string("uinput UI_SET_KEYBIT failed: ") + std::strerror(errno));
+            return false;
+        }
+    }
 
     struct uinput_user_dev uidev;
-    memset(&uidev, 0, sizeof(uidev));
-    snprintf(uidev.name, UINPUT_MAX_NAME_SIZE, "SnapKey Virtual Keyboard");
+    std::memset(&uidev, 0, sizeof(uidev));
+    std::snprintf(uidev.name, UINPUT_MAX_NAME_SIZE, "SnapDaemon Virtual Keyboard");
     uidev.id.bustype = BUS_USB;
-    uidev.id.vendor  = 0x1234;
+    uidev.id.vendor = 0x1234;
     uidev.id.product = 0x5678;
     uidev.id.version = 1;
 
-    write(m_uinput_fd, &uidev, sizeof(uidev));
-    ioctl(m_uinput_fd, UI_DEV_CREATE);
-    return true;
-}
-
-bool VirtualKeyboard::LoadConfig(const std::string& filename) {
-    using namespace std;
-    std::ifstream configFile(filename);
-    if (!configFile.is_open()) {
-        CreateDefaultConfig(filename);
+    if (::write(m_uinput_fd, &uidev, sizeof(uidev)) < 0) {
+        logError(std::string("uinput device write failed: ") + std::strerror(errno));
         return false;
     }
-
-    string line;
-    int id = 0;
-    while (getline(configFile, line)) {
-        istringstream iss(line);
-        string key;
-        int value;
-        regex secPat(R"(\s*\[Group\]\s*)");
-        
-        if (regex_match(line, secPat)) {
-            id++;
-        } else if (getline(iss, key, '=') && (iss >> value)) {
-            if (key.find("key") != string::npos) {
-                KeyState& KeyInfo = getKeyInfo(value); // Fixed to reference
-                if (!KeyInfo.registered) {
-                    KeyInfo.registered = true;
-                    KeyInfo.group = id;
-                } else {
-                    cerr << "[Error] Duplicate keys in config." << endl;
-                    return false;
-                }
-            }
-        }
+    if (::ioctl(m_uinput_fd, UI_DEV_CREATE) < 0) {
+        logError(std::string("uinput UI_DEV_CREATE failed: ") + std::strerror(errno));
+        return false;
     }
     return true;
 }
-
-void VirtualKeyboard::CreateDefaultConfig(const std::string &filename){}
 
 void VirtualKeyboard::Cleanup() {
     if (m_input_fd >= 0) {
-        ioctl(m_input_fd, EVIOCGRAB, 0); 
-        close(m_input_fd);
+        ::ioctl(m_input_fd, EVIOCGRAB, 0);
+        ::close(m_input_fd);
+        m_input_fd = -1;
     }
     if (m_uinput_fd >= 0) {
-        ioctl(m_uinput_fd, UI_DEV_DESTROY);
-        close(m_uinput_fd);
+        ::ioctl(m_uinput_fd, UI_DEV_DESTROY);
+        ::close(m_uinput_fd);
+        m_uinput_fd = -1;
     }
-    std::cout << "[Info] SnapKey stopped." << std::endl;
+    logInfo("SnapDaemon stopped.");
 }
